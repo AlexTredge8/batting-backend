@@ -8,6 +8,7 @@ Endpoints:
 
 import json
 import os
+import re
 import shutil
 import traceback
 import uuid
@@ -314,7 +315,7 @@ async def analyse(
         shutil.rmtree(job_dir, ignore_errors=True)
         tb = traceback.format_exc()
         print(f"[analyse] FAILED job={job_id} mem_avail={_mem_mb()}MB\n{tb}")
-        raise HTTPException(status_code=500, detail=f"{exc}\n\n{tb}")
+        raise HTTPException(status_code=500, detail=f"The analysis failed. Reference: {job_id}")
     finally:
         await file.close()
 
@@ -368,12 +369,14 @@ def analyse_from_url(
         shutil.rmtree(job_dir, ignore_errors=True)
         tb = traceback.format_exc()
         print(f"[analyse-from-url] FAILED job={job_id}\n{tb}")
-        raise HTTPException(status_code=500, detail=f"{exc}\n\n{tb}")
+        raise HTTPException(status_code=500, detail=f"The analysis failed. Reference: {job_id}")
 
 
 @app.get("/results/{job_id}/{file_path:path}")
 def get_result_file(job_id: str, file_path: str):
     """Serve generated files for a completed analysis job."""
+    if not re.fullmatch(r"[0-9a-f]{32}", job_id) or ".." in file_path.split("/") or "\\" in file_path:
+        raise HTTPException(status_code=404, detail="File not found")
     job_root = (RESULTS_DIR / job_id).resolve()
     requested = (job_root / file_path).resolve()
 
