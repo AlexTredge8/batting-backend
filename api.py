@@ -22,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from typing import Optional
 
+import legacy_worker
 from media_storage import download_result_file, result_redirect_url, storage_config, upload_tree
 from run_analysis import run_full_analysis
 from config import MAX_VIDEO_DURATION_S, PROCESSING_MODE
@@ -235,6 +236,16 @@ def diag():
     }
 
 
+def _analyse_file(job_dir: Path, video_path: str, **arguments) -> dict:
+    """run_full_analysis in its own process. LEGACY_ISOLATED=0 goes back to running it inside the server."""
+    if os.environ.get("LEGACY_ISOLATED", "1").strip() == "0":
+        return run_full_analysis(video_path, **arguments)
+    try:
+        return legacy_worker.analyse(job_dir, 240, video_path, **arguments)
+    except legacy_worker.TimedOut:
+        raise HTTPException(status_code=504, detail="That took too long, so we stopped. Trim the clip to one shot and try again.") from None
+
+
 @app.post("/analyse")
 async def analyse(
     file: UploadFile = File(...),
@@ -294,8 +305,8 @@ async def analyse(
         # Run analysis pipeline
         output_dir = job_dir / "output"
         print(f"[analyse] starting pipeline mem_avail={_mem_mb()}MB")
-        report = run_full_analysis(
-            str(video_path),
+        report = _analyse_file(
+            job_dir, str(video_path),
             output_dir=str(output_dir),
             handedness=h,
             handedness_source=h_source,
@@ -353,8 +364,8 @@ def analyse_from_url(
         _download_video_url(video_url, video_path)
         _enforce_duration_guard(video_path)
         output_dir = job_dir / "output"
-        report = run_full_analysis(
-            str(video_path),
+        report = _analyse_file(
+            job_dir, str(video_path),
             output_dir=str(output_dir),
             handedness=h,
             handedness_source=h_source,
